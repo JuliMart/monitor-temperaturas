@@ -1,0 +1,7 @@
+equipo_id,local,nombre,tipo,limite_c
+EQ_01,Local Norte,Camara de congelados,congelado,-15.0
+EQ_02,Local Norte,Vitrina de lacteos,refrigerado,8.0
+EQ_03,Local Centro,Camara de carnes,refrigerado,8.0
+EQ_04,Local Centro,Isla de helados,congelado,-15.0
+EQ_05,Local Sur,Vitrina de fiambres,refrigerado,8.0
+EQ_06,Local Sur,Camara de congelados,congelado,-15.0

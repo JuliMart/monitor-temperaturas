@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Monitor de Temperaturas</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 1050px;
+      margin: 24px auto;
+      padding: 0 16px;
+      color: #1f2937;
+      background: #f9fafb;
+    }
+    h1 { margin-bottom: 4px; font-size: 1.5rem; }
+    h2 { margin-top: 28px; margin-bottom: 10px; font-size: 1.15rem; }
+    .subtitulo { color: #6b7280; margin-top: 0; font-size: 0.9rem; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: #fff;
+      border: 1px solid #e5e7eb;
+    }
+    th, td {
+      padding: 8px 10px;
+      border-bottom: 1px solid #e5e7eb;
+      text-align: left;
+      font-size: 0.9rem;
+    }
+    th { background: #f3f4f6; font-weight: 600; }
+    tbody tr.equipo-fila { cursor: pointer; }
+    tbody tr.equipo-fila:hover { background: #f3f4f6; }
+    tbody tr.alerta {
+      background: #fee2e2;
+      color: #991b1b;
+    }
+    tbody tr.alerta:hover { background: #fecaca; }
+    tbody tr.seleccionado {
+      outline: 2px solid #2563eb;
+      outline-offset: -2px;
+    }
+    .panel-grafico {
+      background: #fff;
+      border: 1px solid #e5e7eb;
+      padding: 12px;
+    }
+    .grafico-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      font-size: 0.95rem;
+    }
+    svg { width: 100%; height: auto; display: block; }
+  </style>
+</head>
+<body>
+  <h1>Monitor de Temperaturas</h1>
+  <p class="subtitulo">Día 15-12-2026 · Lecturas cada 5 minutos (haz clic en un equipo para ver su gráfico)</p>
+
+  <h2>Equipos</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Local</th>
+        <th>Nombre</th>
+        <th>Tipo</th>
+        <th>Límite (°C)</th>
+        <th>Última (°C)</th>
+        <th>Mínima (°C)</th>
+        <th>Máxima (°C)</th>
+        <th>Promedio (°C)</th>
+        <th>Estado</th>
+      </tr>
+    </thead>
+    <tbody id="tabla-equipos"></tbody>
+  </table>
+
+  <h2>Gráfico del día (00:00 a 23:55)</h2>
+  <div class="panel-grafico">
+    <div class="grafico-header">
+      <strong id="titulo-grafico">Cargando...</strong>
+      <span id="info-limite"></span>
+    </div>
+    <svg id="grafico" viewBox="0 0 900 300" aria-label="Gráfico de temperatura del día"></svg>
+  </div>
+
+  <h2>Eventos fuera de límite</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Equipo</th>
+        <th>Local</th>
+        <th>Inicio</th>
+        <th>Fin</th>
+        <th>Duración (min)</th>
+      </tr>
+    </thead>
+    <tbody id="tabla-eventos"></tbody>
+  </table>
+
+  <script>
+    let equipoSeleccionado = null;
+
+    function crearElementoSvg(tag, attrs = {}) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        el.setAttribute(k, String(v));
+      }
+      return el;
+    }
+
+    function renderTablaEquipos(equipos) {
+      const tbody = document.getElementById("tabla-equipos");
+      tbody.innerHTML = "";
+      for (const eq of equipos) {
+        const tr = document.createElement("tr");
+        tr.className = "equipo-fila";
+        if (eq.tiene_evento) tr.classList.add("alerta");
+        if (eq.equipo_id === equipoSeleccionado) tr.classList.add("seleccionado");
+
+        tr.innerHTML = `
+          <td>${eq.local}</td>
+          <td>${eq.nombre}</td>
+          <td>${eq.tipo}</td>
+          <td>${eq.limite_c.toFixed(1)}</td>
+          <td>${eq.ultima_c !== null ? eq.ultima_c.toFixed(2) : "-"}</td>
+          <td>${eq.minima_c !== null ? eq.minima_c.toFixed(2) : "-"}</td>
+          <td>${eq.maxima_c !== null ? eq.maxima_c.toFixed(2) : "-"}</td>
+          <td>${eq.promedio_c !== null ? eq.promedio_c.toFixed(2) : "-"}</td>
+          <td>${eq.tiene_evento ? "Fuera de límite" : "Normal"}</td>
+        `;
+        tr.addEventListener("click", () => seleccionarEquipo(eq.equipo_id, equipos));
+        tbody.appendChild(tr);
+      }
+    }
+
+    function renderTablaEventos(eventos) {
+      const tbody = document.getElementById("tabla-eventos");
+      tbody.innerHTML = "";
+      if (eventos.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5">Sin eventos fuera de límite.</td></tr>';
+        return;
+      }
+      for (const ev of eventos) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${ev.nombre} (${ev.equipo_id})</td>
+          <td>${ev.local}</td>
+          <td>${ev.inicio}</td>
+          <td>${ev.fin ?? "En curso"}</td>
+          <td>${ev.duracion_min !== null ? ev.duracion_min : "-"}</td>
+        `;
+        tbody.appendChild(tr);
+      }
+    }
+
+    function renderGrafico(equipo, lecturas) {
+      document.getElementById("titulo-grafico").textContent =
+        `${equipo.nombre} (${equipo.local})`;
+      document.getElementById("info-limite").textContent =
+        `Límite: ${equipo.limite_c.toFixed(1)} °C`;
+
+      const svg = document.getElementById("grafico");
+      svg.innerHTML = "";
+      if (!lecturas.length) return;
+
+      const W = 900, H = 300;
+      const pad = { top: 20, right: 20, bottom: 35, left: 55 };
+      const plotW = W - pad.left - pad.right;
+      const plotH = H - pad.top - pad.bottom;
+
+      const temps = lecturas.map(l => l.temperatura_c);
+      const minVal = Math.min(...temps, equipo.limite_c);
+      const maxVal = Math.max(...temps, equipo.limite_c);
+      const margen = Math.max(1, (maxVal - minVal) * 0.1);
+      const yMin = minVal - margen;
+      const yMax = maxVal + margen;
+
+      const xScale = (min) => pad.left + (min / 1435) * plotW;
+      const yScale = (t) => pad.top + ((yMax - t) / (yMax - yMin)) * plotH;
+
+      // Ejes
+      svg.appendChild(crearElementoSvg("line", {
+        x1: pad.left, y1: pad.top, x2: pad.left, y2: H - pad.bottom, stroke: "#9ca3af"
+      }));
+      svg.appendChild(crearElementoSvg("line", {
+        x1: pad.left, y1: H - pad.bottom, x2: W - pad.right, y2: H - pad.bottom, stroke: "#9ca3af"
+      }));
+
+      // Marcas eje Y
+      for (let i = 0; i <= 4; i++) {
+        const val = yMin + ((yMax - yMin) * i) / 4;
+        const y = yScale(val);
+        svg.appendChild(crearElementoSvg("line", {
+          x1: pad.left, y1: y, x2: W - pad.right, y2: y, stroke: "#f3f4f6"
+        }));
+        const lbl = crearElementoSvg("text", {
+          x: pad.left - 8, y: y + 4, "text-anchor": "end", "font-size": 11, fill: "#6b7280"
+        });
+        lbl.textContent = val.toFixed(1);
+        svg.appendChild(lbl);
+      }
+
+      // Marcas eje X (00:00 a 23:55)
+      const horas = [
+        [0, "00:00"], [240, "04:00"], [480, "08:00"],
+        [720, "12:00"], [960, "16:00"], [1200, "20:00"], [1435, "23:55"]
+      ];
+      for (const [m, texto] of horas) {
+        const x = xScale(m);
+        const lbl = crearElementoSvg("text", {
+          x, y: H - pad.bottom + 18, "text-anchor": "middle", "font-size": 11, fill: "#6b7280"
+        });
+        lbl.textContent = texto;
+        svg.appendChild(lbl);
+      }
+
+      // Línea horizontal del límite
+      const yLim = yScale(equipo.limite_c);
+      svg.appendChild(crearElementoSvg("line", {
+        x1: pad.left, y1: yLim, x2: W - pad.right, y2: yLim,
+        stroke: "#dc2626", "stroke-width": 1.5, "stroke-dasharray": "6 4"
+      }));
+
+      // Serie de temperatura
+      const puntos = lecturas
+        .map(l => `${xScale(l.minuto).toFixed(1)},${yScale(l.temperatura_c).toFixed(1)}`)
+        .join(" ");
+      svg.appendChild(crearElementoSvg("polyline", {
+        fill: "none", stroke: "#2563eb", "stroke-width": 1.8, points: puntos
+      }));
+
+      // Puntos sobre el límite
+      for (const l of lecturas) {
+        if (l.temperatura_c > equipo.limite_c) {
+          svg.appendChild(crearElementoSvg("circle", {
+            cx: xScale(l.minuto), cy: yScale(l.temperatura_c), r: 2.8, fill: "#dc2626"
+          }));
+        }
+      }
+    }
+
+    async function seleccionarEquipo(equipoId, equipos) {
+      equipoSeleccionado = equipoId;
+      renderTablaEquipos(equipos);
+      const resp = await fetch(`/api/lecturas?equipo_id=${encodeURIComponent(equipoId)}`);
+      const data = await resp.json();
+      renderGrafico(data.equipo, data.lecturas);
+    }
+
+    async function iniciar() {
+      const resp = await fetch("/api/resumen");
+      const data = await resp.json();
+      renderTablaEventos(data.eventos);
+      if (data.equipos.length > 0) {
+        await seleccionarEquipo(data.equipos[0].equipo_id, data.equipos);
+      } else {
+        renderTablaEquipos([]);
+      }
+    }
+
+    iniciar();
+  </script>
+</body>
+</html>
